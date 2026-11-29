@@ -375,6 +375,12 @@
   }
   .player-option[aria-pressed="true"] { background: #e6eeff; border-color: #6587cf; color: var(--blue-dark); }
   .player-option[aria-pressed="true"]::after { content: "✓"; flex: none; }
+  .backup-panel { margin-top: 1.2rem; padding-top: .9rem; border-top: 1px solid #e0e8f6; }
+  .backup-panel h3 { margin: 0 0 .35rem; font-size: 1.02rem; }
+  .backup-panel p { color: var(--muted); font-size: .92rem; }
+  .backup-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .65rem; }
+  .backup-panel .backup-status:not(:empty) { margin-top: .55rem; font-weight: 650; }
+  .backup-panel .backup-status[data-error="true"] { color: #8b3a22; }
 
   @media (max-width: 540px) {
     .masthead { padding: max(.85rem, env(safe-area-inset-top)) .9rem .7rem; gap: .4rem; }
@@ -614,6 +620,16 @@
     </label>
     <button type="submit" class="primary" id="add-player">Přidat a vybrat</button>
   </form>
+  <section class="backup-panel" aria-labelledby="backup-title">
+    <h3 id="backup-title">Záloha postupu</h3>
+    <p>Načtení sloučí postup. Pak začne nové kolo s aktivním hráčem a výběrem vlajek ze zálohy.</p>
+    <div class="backup-actions">
+      <button type="button" class="secondary" id="backup-download">Stáhnout zálohu</button>
+      <button type="button" class="secondary" id="backup-choose">Načíst zálohu</button>
+      <input id="backup-file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <p class="backup-status" id="backup-status" role="status"></p>
+  </section>
 </dialog>
 
 <script type="application/json" id="countries">
@@ -4144,9 +4160,11 @@ const countries = JSON.parse(el("countries").textContent)
   }))
   .sort((a, b) => collator.compare(a.name, b.name));
 
+const storagePrefix = "vlajkobrani.";
+
 function load(key, fallback) {
   try {
-    return JSON.parse(localStorage.getItem(`vlajkobrani.${key}`)) ?? fallback;
+    return JSON.parse(localStorage.getItem(storagePrefix + key)) ?? fallback;
   } catch {
     return fallback;
   }
@@ -4154,7 +4172,7 @@ function load(key, fallback) {
 
 function save(key, value) {
   try {
-    localStorage.setItem(`vlajkobrani.${key}`, JSON.stringify(value));
+    localStorage.setItem(storagePrefix + key, JSON.stringify(value));
     return true;
   } catch {
     return false;
@@ -4169,8 +4187,7 @@ function matchingCountries(selection) {
   );
 }
 
-function readSavedSettings() {
-  const stored = load("settings", {});
+function normalizeSettings(stored) {
   const selection = {
     continents: Array.isArray(stored.continents)
       ? continentCodes.filter((code) => stored.continents.includes(code))
@@ -4182,7 +4199,7 @@ function readSavedSettings() {
   return matchingCountries(selection).length ? selection : defaultSettings;
 }
 
-let settings = readSavedSettings();
+let settings = normalizeSettings(load("settings", {}));
 let records = load("records", {});
 if (typeof records !== "object" || Array.isArray(records)) records = {};
 let mode = "practice";
@@ -4715,6 +4732,10 @@ function knownPlayers() {
   const saved = load("players", []);
   const ranked = Object.values(leaderboard).filter(Array.isArray).flat().map((entry) => entry?.player);
   const names = [...playerRoster, ...(Array.isArray(saved) ? saved : []), ...ranked, playerName.value];
+  return distinctPlayers(names);
+}
+
+function distinctPlayers(names) {
   const distinct = new Map();
   for (const value of names) {
     const name = cleanPlayerName(value);
@@ -4743,8 +4764,7 @@ function selectPlayer(value) {
   return selectedPlayerName;
 }
 
-function showPlayers() {
-  stopVoice();
+function renderPlayers() {
   const active = selectedPlayerName;
   el("player-current").textContent = game.timing && !el("play").hidden
     ? `Příští časovku hraje ${active || "Hráč"}.`
@@ -4764,7 +4784,13 @@ function showPlayers() {
     item.append(button);
     return item;
   }));
+}
+
+function showPlayers() {
+  stopVoice();
+  renderPlayers();
   el("new-player").value = "";
+  el("backup-status").textContent = "";
   playersDialog.showModal();
 }
 
@@ -4788,6 +4814,202 @@ function saveTimedResult() {
   leaderboard[game.recordKey] = topTen;
   leaderboardSaved = save("leaderboard", leaderboard);
   return topTen.indexOf(entry) + 1;
+}
+
+function backupRoundSize(key) {
+  const match = /^(?:EU|AS|AF|NA|SA|OC|AN){1,7}\/[01]\/\d+\/([1-9]\d*)$/.exec(key);
+  const size = Number(match?.[1]);
+  return size <= countries.length ? size : 0;
+}
+
+function validPracticeRecord(key, score) {
+  const size = backupRoundSize(key);
+  return size > 0 && Number.isSafeInteger(score) && score >= 0 && score <= 2 * size;
+}
+
+function validTimedResult(entry, size) {
+  return size > 0 && cleanPlayerName(entry?.player) === entry?.player && Boolean(entry?.player) &&
+    Number.isSafeInteger(entry.correct) && entry.correct >= 0 && entry.correct <= size &&
+    Number.isSafeInteger(entry.time) && entry.time >= 0;
+}
+
+function mergeRecords(local, incoming) {
+  const merged = new Map();
+  for (const [key, score] of [...Object.entries(local), ...Object.entries(incoming)]) {
+    if (validPracticeRecord(key, score)) merged.set(key, Math.max(merged.get(key) ?? 0, score));
+  }
+  return Object.fromEntries(merged);
+}
+
+function mergeLeaderboards(local, incoming) {
+  const merged = new Map();
+  for (const [key, entries] of [...Object.entries(local), ...Object.entries(incoming)]) {
+    const size = backupRoundSize(key);
+    if (!size || !Array.isArray(entries)) continue;
+    if (!merged.has(key)) merged.set(key, new Map());
+    const bestByPlayer = merged.get(key);
+    for (const entry of entries) {
+      if (!validTimedResult(entry, size)) continue;
+      const player = playerKey(entry.player);
+      const previous = bestByPlayer.get(player);
+      if (!previous || compareTimes(entry, previous) < 0) {
+        bestByPlayer.set(player, { player: entry.player, correct: entry.correct, time: entry.time });
+      }
+    }
+  }
+  return Object.fromEntries(Array.from(merged, ([key, best]) =>
+    [key, Array.from(best.values()).sort(compareTimes).slice(0, 10)]));
+}
+
+function validDiscoveryKey(key) {
+  if (typeof key !== "string") return false;
+  const match = /^flagMap\.(".*")\.([A-Z]{2})$/s.exec(key);
+  if (!match || !Object.hasOwn(flags, match[2])) return false;
+  try {
+    const player = JSON.parse(match[1]);
+    return typeof player === "string" && Boolean(player) && JSON.stringify(player) === match[1];
+  } catch {
+    return false;
+  }
+}
+
+function savedDiscoveryKeys() {
+  const keys = new Set();
+  for (const [prefix, codes] of discoveriesByPlayer) {
+    for (const code of codes) keys.add(prefix + code);
+  }
+  try {
+    for (const storageKey of Object.keys(localStorage)) {
+      if (!storageKey.startsWith(`${storagePrefix}flagMap.`)) continue;
+      const key = storageKey.slice(storagePrefix.length);
+      if (validDiscoveryKey(key) && load(key, false) === true) keys.add(key);
+    }
+  } catch {
+    // The current session can still export its discoveries when storage is unavailable.
+  }
+  return Array.from(keys).sort();
+}
+
+function backupProgress() {
+  return {
+    settings, playerName: selectedPlayerName, players: knownPlayers(),
+    records: mergeRecords(load("records", {}), records),
+    leaderboard: mergeLeaderboards(readLeaderboard({}), leaderboard),
+    discoveries: savedDiscoveryKeys()
+  };
+}
+
+function backupStatus(message, error = false) {
+  const status = el("backup-status");
+  status.dataset.error = String(error);
+  status.textContent = message;
+}
+
+function downloadBackup() {
+  const backup = { format: "vlajkobrani", version: 1, data: backupProgress() };
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `vlajkobrani-zaloha-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  backupStatus("Soubor se zálohou je připravený ke stažení.");
+}
+
+function validBackup(backup) {
+  if (backup?.format !== "vlajkobrani" || backup.version !== 1) return false;
+  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!isObject(backup.data)) return false;
+  const { settings: selection, playerName: active, players, records, leaderboard, discoveries } = backup.data;
+  return isObject(selection) && Array.isArray(selection.continents) && selection.continents.length > 0 &&
+    selection.continents.every((code) => continentCodes.includes(code)) &&
+    typeof selection.territories === "boolean" && Number.isSafeInteger(selection.minimum) && selection.minimum >= 0 &&
+    ["5", "10", "20", "all"].includes(selection.length) &&
+    typeof active === "string" && cleanPlayerName(active) === active &&
+    Array.isArray(players) && players.every((name) => Boolean(name) && cleanPlayerName(name) === name) &&
+    isObject(records) && Object.entries(records).every(([key, score]) => validPracticeRecord(key, score)) &&
+    isObject(leaderboard) && Object.entries(leaderboard).every(([key, entries]) => {
+      const size = backupRoundSize(key);
+      return size > 0 && Array.isArray(entries) && entries.every((entry) => validTimedResult(entry, size));
+    }) && Array.isArray(discoveries) && discoveries.every(validDiscoveryKey);
+}
+
+function storeRestoredProgress({ discoveries, ...progress }) {
+  const entries = [...Object.entries(progress), ...discoveries.map((key) => [key, true])];
+  const written = [];
+  try {
+    for (const [key, value] of entries) {
+      const storageKey = storagePrefix + key;
+      const previous = localStorage.getItem(storageKey);
+      const json = JSON.stringify(value);
+      if (previous === json) continue;
+      localStorage.setItem(storageKey, json);
+      written.push([storageKey, previous]);
+    }
+    return true;
+  } catch {
+    for (const [key, previous] of written.reverse()) {
+      try {
+        if (previous === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, previous);
+      } catch {
+        // Storage may have become unavailable while restoring.
+      }
+    }
+    return false;
+  }
+}
+
+async function restoreBackup(input) {
+  const file = input.files[0];
+  if (!file) return;
+  const choose = el("backup-choose");
+  choose.disabled = true;
+  let backup;
+  try {
+    backup = JSON.parse(await file.text());
+  } catch {
+    backup = null;
+  } finally {
+    choose.disabled = false;
+  }
+  if (input.files[0] !== file || !playersDialog.open) return;
+  input.value = "";
+  if (!validBackup(backup)) {
+    backupStatus("Soubor neobsahuje platnou zálohu Vlajkobraní.", true);
+    return;
+  }
+
+  const current = backupProgress();
+  const incoming = backup.data;
+  const players = distinctPlayers([...current.players, ...incoming.players, incoming.playerName]);
+  const restored = {
+    settings: normalizeSettings(incoming.settings),
+    playerName: players.find((name) => playerKey(name) === playerKey(incoming.playerName)) ?? incoming.playerName,
+    players,
+    records: mergeRecords(current.records, incoming.records),
+    leaderboard: mergeLeaderboards(current.leaderboard, incoming.leaderboard),
+    discoveries: Array.from(new Set([...current.discoveries, ...incoming.discoveries]))
+  };
+  if (!storeRestoredProgress(restored)) {
+    backupStatus("Zálohu se nepodařilo uložit do prohlížeče.", true);
+    return;
+  }
+
+  settings = restored.settings;
+  selectedPlayerName = restored.playerName;
+  playerName.value = selectedPlayerName;
+  playerRoster = restored.players;
+  records = restored.records;
+  leaderboard = restored.leaderboard;
+  leaderboardSaved = true;
+  if (mode === "speed") showSpeedIntro();
+  else startRound(settings);
+  renderPlayers();
+  backupStatus("Záloha byla načtena a postup sloučen.");
 }
 
 function showLeaderboard() {
@@ -4822,6 +5044,7 @@ function finishRound() {
     el("finish-score").textContent = clockText(game.timing.finalTime);
     el("finish-unit").textContent = "";
   } else {
+    records = mergeRecords(load("records", {}), records);
     const record = game.stars > (records[game.recordKey] || 0);
     if (record) {
       records[game.recordKey] = game.stars;
@@ -5137,6 +5360,10 @@ el("show-ranking").addEventListener("click", showLeaderboard);
 el("close-ranking").addEventListener("click", () => ranking.close());
 el("show-players").addEventListener("click", showPlayers);
 el("close-players").addEventListener("click", () => playersDialog.close());
+el("backup-download").addEventListener("click", downloadBackup);
+el("backup-choose").addEventListener("click", () => el("backup-file").click());
+el("backup-file").addEventListener("change", (event) => restoreBackup(event.target));
+playersDialog.addEventListener("close", () => { el("backup-file").value = ""; });
 el("add-player-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const input = el("new-player");
@@ -5160,7 +5387,7 @@ el("game").hidden = false;
 drawAchievementMap();
 new ResizeObserver(drawAchievementMap).observe(achievementCanvas);
 window.addEventListener("storage", (event) => {
-  if (event.key?.startsWith(`vlajkobrani.${discoveryPrefix(achievementPlayer())}`)) renderAchievements();
+  if (event.key?.startsWith(storagePrefix + discoveryPrefix(achievementPlayer()))) renderAchievements();
 });
 </script>
 </body>
