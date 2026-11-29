@@ -1061,7 +1061,10 @@ false,
 ],
 593,
 true,
-[]
+[
+"Kokosové (Keelingovy) ostrovy",
+"Keelingovy ostrovy"
+]
 ],
 [
 "CD",
@@ -1075,7 +1078,11 @@ false,
 "DR Kongo",
 "Kongo-Kinshasa",
 "Zair",
-"DRK"
+"DRK",
+"DR Congo",
+"DRC",
+"Democratic Republic of the Congo",
+"Konžská demokratická republika"
 ]
 ],
 [
@@ -1099,7 +1106,9 @@ false,
 [
 "Kongo",
 "Kongo-Brazzaville",
-"Republika Kongo"
+"Republika Kongo",
+"Republic of the Congo",
+"Republic of Congo"
 ]
 ],
 [
@@ -1124,7 +1133,8 @@ false,
 false,
 [
 "Côte d’Ivoire",
-"Republika Pobřeží slonoviny"
+"Republika Pobřeží slonoviny",
+"Ivory Coast"
 ]
 ],
 [
@@ -1218,7 +1228,9 @@ false,
 529630,
 false,
 [
-"Kapverdská republika"
+"Kapverdská republika",
+"Cabo Verde",
+"Cape Verde"
 ]
 ],
 [
@@ -1267,7 +1279,8 @@ false,
 false,
 [
 "Česká republika",
-"Czechia"
+"Czechia",
+"Czech Republic"
 ]
 ],
 [
@@ -1519,7 +1532,9 @@ false,
 "Velká Británie",
 "Británie",
 "UK",
-"Spojené království Velké Británie a Severního Irska"
+"Spojené království Velké Británie a Severního Irska",
+"Great Britain",
+"Britain"
 ]
 ],
 [
@@ -1821,7 +1836,9 @@ false,
 ],
 84054,
 true,
-[]
+[
+"Man"
+]
 ],
 [
 "IN",
@@ -2017,7 +2034,8 @@ false,
 false,
 [
 "KLDR",
-"Korejská lidově demokratická republika"
+"Korejská lidově demokratická republika",
+"DPRK"
 ]
 ],
 [
@@ -2255,7 +2273,8 @@ false,
 23898,
 true,
 [
-"Svatý Martin"
+"Svatý Martin",
+"Francouzský Svatý Martin"
 ]
 ],
 [
@@ -2317,7 +2336,8 @@ false,
 false,
 [
 "Barma",
-"Republika Myanmarský svaz"
+"Republika Myanmarský svaz",
+"Burma"
 ]
 ],
 [
@@ -2553,7 +2573,8 @@ false,
 false,
 [
 "Holandsko",
-"Nizozemské království"
+"Nizozemské království",
+"Holland"
 ]
 ],
 [
@@ -2725,7 +2746,9 @@ true,
 ],
 40,
 true,
-[]
+[
+"Pitcairn"
+]
 ],
 [
 "PR",
@@ -2747,7 +2770,8 @@ true,
 false,
 [
 "Palestinská území",
-"Stát Palestina"
+"Stát Palestina",
+"Palestine"
 ]
 ],
 [
@@ -2876,7 +2900,9 @@ false,
 ],
 858288,
 false,
-[]
+[
+"Šalomounovy ostrovy"
+]
 ],
 [
 "SC",
@@ -2935,7 +2961,9 @@ false,
 5148,
 true,
 [
-"Svatá Helena, Ascension a Tristan da Cunha"
+"Svatá Helena, Ascension a Tristan da Cunha",
+"Saint Helena",
+"St. Helena"
 ]
 ],
 [
@@ -3080,7 +3108,8 @@ false,
 44447,
 true,
 [
-"Svatý Martin"
+"Svatý Martin",
+"Nizozemský Svatý Martin"
 ]
 ],
 [
@@ -3106,7 +3135,8 @@ false,
 [
 "Svazijsko",
 "Eswatini",
-"Svazijské království"
+"Svazijské království",
+"Swaziland"
 ]
 ],
 [
@@ -3199,7 +3229,8 @@ true,
 false,
 [
 "Timor-Leste",
-"Demokratická republika Východní Timor"
+"Demokratická republika Východní Timor",
+"East Timor"
 ]
 ],
 [
@@ -3246,7 +3277,9 @@ false,
 87926082,
 false,
 [
-"Turecká republika"
+"Turecká republika",
+"Turkey",
+"Türkiye"
 ]
 ],
 [
@@ -3329,7 +3362,8 @@ false,
 true,
 [
 "Odlehlé ostrovy USA",
-"Menší odlehlé ostrovy Spojených států amerických"
+"Menší odlehlé ostrovy Spojených států amerických",
+"United States Minor Outlying Islands"
 ]
 ],
 [
@@ -3342,7 +3376,9 @@ true,
 false,
 [
 "USA",
-"Spojené státy"
+"Spojené státy",
+"United States of America",
+"US"
 ]
 ],
 [
@@ -3379,7 +3415,9 @@ false,
 false,
 [
 "Svatý stolec",
-"Městský stát Vatikán"
+"Městský stát Vatikán",
+"Holy See",
+"Vatikánský městský stát"
 ]
 ],
 [
@@ -3390,7 +3428,9 @@ false,
 ],
 99244,
 false,
-[]
+[
+"Saint Vincent and the Grenadines"
+]
 ],
 [
 "VE",
@@ -3422,7 +3462,9 @@ true,
 ],
 83400,
 true,
-[]
+[
+"United States Virgin Islands"
+]
 ],
 [
 "VN",
@@ -4075,10 +4117,30 @@ function normalized(text) {
     .replace(/[^a-z0-9]/g, "");
 }
 
+const englishRegionNames = typeof Intl.DisplayNames === "function"
+  ? new Intl.DisplayNames("en", { type: "region", fallback: "none" })
+  : null;
+
+function countryAliases(code, name, aliases) {
+  const english = englishRegionNames?.of(code);
+  const labels = [...aliases];
+  if (english) labels.push(english, english.replace(/\bSt\./g, "Saint").replace(/&/g, "and"));
+
+  const seen = new Set([normalized(name)]);
+  const distinct = [];
+  for (const label of labels) {
+    const key = normalized(label);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    distinct.push({ label, key });
+  }
+  return distinct;
+}
+
 const countries = JSON.parse(el("countries").textContent)
   .map(([code, name, continents, population, territory, aliases]) => ({
     code, name, continents, population, territory,
-    key: normalized(name), aliases: aliases.map((label) => ({ label, key: normalized(label) }))
+    key: normalized(name), aliases: countryAliases(code, name, aliases)
   }))
   .sort((a, b) => collator.compare(a.name, b.name));
 
@@ -4534,6 +4596,13 @@ function checkAnswer(selectedCountry, spoken = false) {
   const country = currentCountry();
   const accepts = (entry) => entry.key === key || entry.aliases.some((alias) => alias.key === key);
   const guesses = selectedCountry ? [selectedCountry] : game.candidates.filter(accepts);
+  if (guesses.length > 1 && guesses.some((guess) => flags[guess.code] !== flags[guesses[0].code])) {
+    showSuggestions();
+    answer.removeAttribute("aria-invalid");
+    el("feedback").textContent = "Tenhle název patří více místům. Upřesni, které myslíš.";
+    if (!spoken) answer.focus({ preventScroll: true });
+    return;
+  }
   if (guesses.some((guess) => flags[guess.code] === flags[country.code])) {
     resolve(true);
     return;
